@@ -60,15 +60,15 @@ export async function sell({ market, offers, pay, name = '', keyFile = join(home
   const look = () => { const low = free() < minFreeGb && !jobs.size, now = low ? `memory short (${free().toFixed(1)} GB free)` : null; if (!!now !== !!paused) log(now ? 'Resting: ' + now : 'Back to work.'); if (!!now !== !!paused) say({ t: now ? 'rest' : 'ready', why: now ?? undefined }); paused = now }
   const timer = setInterval(look, 4000)
   async function work(job) {
-    const offer = offers.find((o) => o.model === job.model); if (!offer || jobs.size) return say({ t: 'end', id: job.id, why: 'busy' })
+    const offer = offers.find((o) => o.model === job.model); if (!offer || jobs.size || job.in < Math.round(offer.in * 1e6) || job.out < Math.round(offer.out * 1e6)) return say({ t: 'end', id: job.id, why: 'busy' })
     const stop = new AbortController(); jobs.set(job.id, stop)
     let text = [], box = [], n = 0
     const flush = () => { if (box.length) say({ t: 'tok', id: job.id, x: box }); box = [] }, beat = setInterval(flush, 40)
+    const over = (why) => { flush(); say({ t: 'end', id: job.id, why, n, sig: key.sign(`offcut call|${sha(job.id)}|${n}|${sha(Buffer.concat([Buffer.from(job.id), ...text]))}|${job.in}|${job.out}`) }); sold++ } // signs for the words it sent and the price it asked
     try {
       const why = await run({ base, model: offer.local, job, signal: stop.signal, keep, onToken: (x) => { if (stop.signal.aborted) return; box.push(x); text.push(Buffer.from(x[0], 'base64')); n++ } })
-      flush(); const words = sha(Buffer.concat([Buffer.from(job.id), ...text]))
-      say({ t: 'end', id: job.id, why, n, sig: key.sign(`offcut call|${sha(job.id)}|${n}|${words}`) }); sold++
-    } catch (e) { flush(); say({ t: 'end', id: job.id, why: stop.signal.aborted ? 'stopped' : 'error', note: stop.signal.aborted ? undefined : String(e.message).slice(0, 120) }); if (!stop.signal.aborted) log('Call failed: ' + e.message) }
+      over(stop.signal.aborted ? 'stopped' : why)
+    } catch (e) { if (stop.signal.aborted) over('stopped'); else { flush(); say({ t: 'end', id: job.id, why: 'error', note: String(e.message).slice(0, 120) }); log('Call failed: ' + e.message) } }
     finally { clearInterval(beat); jobs.delete(job.id); look() }
   }
   function connect() {
